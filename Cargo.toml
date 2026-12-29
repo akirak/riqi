@@ -1,0 +1,18 @@
+[package]
+name = "riqi"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+base64 = "0.23.1"
+csv = "1.4.0"
+hmac = "0.13.0"
+lindera = "7.5.0"
+lindera-dictionary = "7.5.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+unicode-normalization = "0.1.26"
+uuid = { version = "1.30.0", features = ["v4", "v7"] }
