@@ -1,0 +1,31 @@
+# Copyright (C) 2022-2026 Akira Komamura
+# SPDX-License-Identifier: MIT
+
+version = 1
+
+[[annotations]]
+path = [
+  "*",
+  "assets/**",
+  "docs/**",
+  "nix/**",
+  "src/**",
+  "tests/**",
+]
+SPDX-FileCopyrightText = "2022-2026 Akira Komamura"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "frontend/emacs/**"
+SPDX-FileCopyrightText = "2018-2026 Akira Komamura"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = "LICENSES/MIT.txt"
+SPDX-FileCopyrightText = "2022-2026 Akira Komamura"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "LICENSES/GPL-3.0-or-later.txt"
+SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"

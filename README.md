@@ -73,6 +73,13 @@ By default the socket is `$XDG_RUNTIME_DIR/riqi/riqi.sock`, the SQLite database 
 (including the IPADIC `COPYING` file). All of these, plus `package` and `workers`, are overridable
 under `services.riqi`.
 
+## License
+
+Everything in this repository is licensed under the MIT License (see
+`LICENSES/MIT.txt`), except for the Emacs Lisp frontend in
+`frontend/emacs`, which is licensed under the GNU General Public License
+v3.0 or later (see `LICENSES/GPL-3.0-or-later.txt`).
+
 ## Dictionary license
 
 `just download-dictionary` downloads the MeCab IPADIC archive `mecab-ipadic-2.7.0-20250920.tar.gz`
