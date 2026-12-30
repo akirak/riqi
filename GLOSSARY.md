@@ -59,3 +59,7 @@ The language tag of a **body**; defaults to the **context**'s default source lan
 
 **Target language**:
 The language tag of converted **candidates**; defaults to the **context**'s default target language, then `ja`.
+
+**Dictionary**:
+A lexical resource the server converts **bodies** against to produce **candidates**. User-added nouns belong to dictionaries rather than the frontend.
+_Avoid_: Noun database, word list

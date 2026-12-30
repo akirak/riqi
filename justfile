@@ -50,6 +50,9 @@ serve:
 test:
     cargo test
 
+test-emacs:
+    emacs -Q --batch -L frontend/emacs -L frontend/emacs/test -l ert -l frontend/emacs/test/riqi-decode-test.el -l frontend/emacs/test/riqi-posframe-test.el -l frontend/emacs/test/riqi-client-test.el -l frontend/emacs/test/riqi-mode-test.el -f ert-run-tests-batch-and-exit
+
 fmt:
     cargo fmt
 

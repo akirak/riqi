@@ -38,6 +38,24 @@ Generate a completion script for your shell (`bash`, `elvish`, `fish`, `powershe
 cargo run -- completions bash > riqi.bash
 ```
 
+## Emacs frontend
+
+`frontend/emacs` contains `riqi.el`, an Emacs input method frontend based on
+[riben.el](https://github.com/akirak/emacs-dumb-japanese). It connects to a
+running `riqi serve` instance over a UNIX socket and does not include the
+English translation, personal noun database, `avy-riben`, or Org integration.
+
+Add `frontend/emacs` to `load-path`, require `riqi`, and enable `riqi-mode` or
+select the `japanese-riqi` input method (`japanese-riqi-katakana` for katakana).
+Set `riqi-socket-file` if the server is not at `RIQI_SOCKET` or
+`/run/riqi/riqi.sock`. Useful commands include `riqi-dispatch`,
+`riqi-inc-counter`, `riqi-set-document-description`, and
+`riqi-insert-from-minibuffer`; bind them in `riqi-mode-map` as in riben (for
+example `C-j` to `riqi-dispatch`, `C-S-j` to `riqi-inc-counter`, and `q` to
+`riqi-mode-disable`). Candidate access keys default to `asdfghjkl`, matching
+the default candidate limit of 9. Run the Emacs ERT tests with
+`just test-emacs`.
+
 ## Home-manager module
 
 The flake exports `homeManagerModules.default`. When the flake is available as `riqi`, a home-manager
