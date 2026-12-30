@@ -1,4 +1,5 @@
 use crate::kana::NormalizedText;
+use anyhow::{Context, Result};
 use lindera::analysis::tokenizer::Tokenizer;
 use lindera::dictionary::Dictionary;
 use lindera::dictionary::load_dictionary;
@@ -25,9 +26,9 @@ pub struct KanaConverter {
 }
 
 impl KanaConverter {
-    pub fn from_directory(path: &Path) -> Result<Self, String> {
+    pub fn from_directory(path: &Path) -> Result<Self> {
         let dictionary = load_dictionary(&path.to_string_lossy())
-            .map_err(|e| format!("failed to load dictionary {}: {e}", path.display()))?;
+            .with_context(|| format!("failed to load dictionary {}", path.display()))?;
         Ok(Self { dictionary })
     }
 
@@ -36,7 +37,7 @@ impl KanaConverter {
     }
 
     /// Convert `body` and return up to `need` unique candidates ordered best-first.
-    pub fn convert(&self, body: &str, need: usize) -> Result<Vec<Candidate>, String> {
+    pub fn convert(&self, body: &str, need: usize) -> Result<Vec<Candidate>> {
         if need == 0 {
             return Ok(Vec::new());
         }
@@ -53,7 +54,7 @@ impl KanaConverter {
         loop {
             let results = tokenizer
                 .tokenize_nbest(&normalized.text, request_n, false, None)
-                .map_err(|e| format!("lindera failed to convert input: {e}"))?;
+                .context("lindera failed to convert input")?;
             let returned = results.len();
 
             for (mut tokens, cost) in results {

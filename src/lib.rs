@@ -1,3 +1,4 @@
+pub mod client;
 pub mod context;
 pub mod converter;
 pub mod cursor;

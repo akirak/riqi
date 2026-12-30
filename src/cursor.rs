@@ -1,3 +1,4 @@
+use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
@@ -40,26 +41,28 @@ impl CursorCodec {
         URL_SAFE_NO_PAD.encode(full)
     }
 
-    pub fn decode(&self, token: &str, expected_hash: &[u8; 32]) -> Result<usize, ()> {
-        let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| ())?;
+    pub fn decode(&self, token: &str, expected_hash: &[u8; 32]) -> Result<usize> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(token)
+            .context("invalid cursor encoding")?;
         if bytes.len() != 1 + 8 + 32 + 32 || bytes[0] != 1 {
-            return Err(());
+            bail!("invalid cursor format");
         }
         let (payload, tag) = bytes.split_at(41);
 
-        let mut mac = HmacSha256::new_from_slice(&self.secret).map_err(|_| ())?;
+        let mut mac = HmacSha256::new_from_slice(&self.secret).expect("HMAC accepts any key size");
         mac.update(payload);
-        mac.verify_slice(tag).map_err(|_| ())?;
+        mac.verify_slice(tag).context("cursor signature mismatch")?;
 
         let mut offset_bytes = [0u8; 8];
         offset_bytes.copy_from_slice(&payload[1..9]);
         let offset = u64::from_le_bytes(offset_bytes);
         if payload[9..41] != *expected_hash {
-            return Err(());
+            bail!("cursor does not match this request");
         }
-        let offset = usize::try_from(offset).map_err(|_| ())?;
+        let offset = usize::try_from(offset).context("cursor offset out of range")?;
         if offset == 0 || offset >= MAX_TOTAL_CANDIDATES {
-            return Err(());
+            bail!("cursor offset out of range");
         }
         Ok(offset)
     }
@@ -74,7 +77,7 @@ mod tests {
         let codec = CursorCodec::new([7u8; 32]);
         let hash = CursorCodec::hash_request(&["ctx", "かき", "ja-Hira", "ja", "", ""]);
         let token = codec.encode(10, &hash);
-        assert_eq!(codec.decode(&token, &hash), Ok(10));
+        assert_eq!(codec.decode(&token, &hash).unwrap(), 10);
 
         let other_hash = CursorCodec::hash_request(&["ctx", "かき", "ja-Hira", "ja", "", "x"]);
         assert!(codec.decode(&token, &other_hash).is_err());

@@ -1,3 +1,5 @@
+use anyhow::{Context, Result, anyhow, bail};
+use riqi::client::{ConvertOptions, run_convert};
 use riqi::dictionary::build_kana_dictionary;
 use riqi::server::{ServerConfig, serve};
 use std::env;
@@ -7,6 +9,7 @@ use std::process::ExitCode;
 enum Command {
     Serve(ServerConfig),
     BuildDictionary { source: PathBuf, output: PathBuf },
+    Convert(ConvertOptions),
 }
 
 fn main() -> ExitCode {
@@ -14,7 +17,7 @@ fn main() -> ExitCode {
         Ok(Command::Serve(config)) => match serve(config) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("riqi: {err}");
+                eprintln!("riqi: {err:#}");
                 ExitCode::FAILURE
             }
         },
@@ -30,36 +33,55 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
-                    eprintln!("riqi: {err}");
+                    eprintln!("riqi: {err:#}");
                     ExitCode::FAILURE
                 }
             }
         }
+        Ok(Command::Convert(options)) => match run_convert(&options) {
+            Ok(result) => {
+                println!("{}", result.output);
+                if result.api_error {
+                    ExitCode::from(1)
+                } else {
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(err) => {
+                eprintln!("riqi: {err:#}");
+                ExitCode::from(2)
+            }
+        },
         Err(err) => {
-            eprintln!("riqi: {err}");
+            eprintln!("riqi: {err:#}");
             eprintln!("usage:");
             eprintln!("  riqi serve [--socket PATH] [--db PATH] [--dictionary PATH] [--workers N]");
             eprintln!("  riqi build-dictionary --source IPADIC_DIR --output DICT_DIR");
+            eprintln!(
+                "  riqi convert [--temporary] [--pretty] [--source-language TAG] [--target-language TAG] \
+                 [--before TEXT] [--after TEXT] [--limit N] [--dictionary PATH] [--socket PATH] INPUT..."
+            );
             ExitCode::from(2)
         }
     }
 }
 
-fn parse_command() -> Result<Command, String> {
+fn parse_command() -> Result<Command> {
     let mut args = env::args().skip(1);
     let Some(command) = args.next() else {
-        return Err("missing subcommand".into());
+        bail!("missing subcommand");
     };
     let rest: Vec<String> = args.collect();
 
     match command.as_str() {
         "serve" => parse_serve(&rest).map(Command::Serve),
         "build-dictionary" => parse_build_dictionary(&rest),
-        other => Err(format!("unknown subcommand: {other}")),
+        "convert" => parse_convert(&rest).map(Command::Convert),
+        other => bail!("unknown subcommand: {other}"),
     }
 }
 
-fn parse_serve(args: &[String]) -> Result<ServerConfig, String> {
+fn parse_serve(args: &[String]) -> Result<ServerConfig> {
     let mut socket_path = env::var("RIQI_SOCKET").unwrap_or_else(|_| "/run/riqi/riqi.sock".into());
     let mut db_path = env::var("RIQI_DB").unwrap_or_else(|_| "/var/lib/riqi/riqi.db".into());
     let mut dictionary_path =
@@ -67,7 +89,7 @@ fn parse_serve(args: &[String]) -> Result<ServerConfig, String> {
     let mut workers = match env::var("RIQI_WORKERS") {
         Ok(value) => value
             .parse::<usize>()
-            .map_err(|_| "RIQI_WORKERS must be a positive integer")?,
+            .context("RIQI_WORKERS must be a positive integer")?,
         Err(_) => std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1)
@@ -79,7 +101,7 @@ fn parse_serve(args: &[String]) -> Result<ServerConfig, String> {
         let flag = args[index].as_str();
         let value = args
             .get(index + 1)
-            .ok_or_else(|| format!("{flag} requires a value"))?;
+            .ok_or_else(|| anyhow!("{flag} requires a value"))?;
         match flag {
             "--socket" => socket_path = value.clone(),
             "--db" => db_path = value.clone(),
@@ -87,14 +109,14 @@ fn parse_serve(args: &[String]) -> Result<ServerConfig, String> {
             "--workers" => {
                 workers = value
                     .parse::<usize>()
-                    .map_err(|_| "--workers must be a positive integer")?;
+                    .context("--workers must be a positive integer")?;
             }
-            other => return Err(format!("unknown serve option: {other}")),
+            other => bail!("unknown serve option: {other}"),
         }
         index += 2;
     }
     if workers == 0 {
-        return Err("--workers must be at least 1".into());
+        bail!("--workers must be at least 1");
     }
 
     Ok(ServerConfig {
@@ -105,7 +127,7 @@ fn parse_serve(args: &[String]) -> Result<ServerConfig, String> {
     })
 }
 
-fn parse_build_dictionary(args: &[String]) -> Result<Command, String> {
+fn parse_build_dictionary(args: &[String]) -> Result<Command> {
     let mut source: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
     let mut index = 0;
@@ -113,15 +135,113 @@ fn parse_build_dictionary(args: &[String]) -> Result<Command, String> {
         let flag = args[index].as_str();
         let value = args
             .get(index + 1)
-            .ok_or_else(|| format!("{flag} requires a value"))?;
+            .ok_or_else(|| anyhow!("{flag} requires a value"))?;
         match flag {
             "--source" => source = Some(PathBuf::from(value)),
             "--output" => output = Some(PathBuf::from(value)),
-            other => return Err(format!("unknown build-dictionary option: {other}")),
+            other => bail!("unknown build-dictionary option: {other}"),
         }
         index += 2;
     }
-    let source = source.ok_or_else(|| "--source is required".to_string())?;
-    let output = output.ok_or_else(|| "--output is required".to_string())?;
+    let source = source.context("--source is required")?;
+    let output = output.context("--output is required")?;
     Ok(Command::BuildDictionary { source, output })
+}
+
+fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
+    let mut input = Vec::new();
+    let mut source_language = None;
+    let mut target_language = None;
+    let mut before = None;
+    let mut after = None;
+    let mut limit = None;
+    let mut temporary = false;
+    let mut dictionary = None;
+    let mut socket = None;
+    let mut pretty = false;
+    let mut end_of_options = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if end_of_options {
+            input.push(arg.to_string());
+            index += 1;
+            continue;
+        }
+
+        match arg {
+            "--" => {
+                end_of_options = true;
+                index += 1;
+            }
+            "--pretty" => {
+                pretty = true;
+                index += 1;
+            }
+            "--temporary" => {
+                temporary = true;
+                index += 1;
+            }
+            "--source-language" => {
+                source_language = Some(next_value(args, &mut index, arg)?);
+            }
+            "--target-language" => {
+                target_language = Some(next_value(args, &mut index, arg)?);
+            }
+            "--before" => {
+                before = Some(next_value(args, &mut index, arg)?);
+            }
+            "--after" => {
+                after = Some(next_value(args, &mut index, arg)?);
+            }
+            "--limit" => {
+                let value = next_value(args, &mut index, arg)?;
+                limit = Some(
+                    value
+                        .parse::<usize>()
+                        .context("--limit must be a non-negative integer")?,
+                );
+            }
+            "--dictionary" => {
+                dictionary = Some(PathBuf::from(next_value(args, &mut index, arg)?));
+            }
+            "--socket" => {
+                socket = Some(PathBuf::from(next_value(args, &mut index, arg)?));
+            }
+            other if other.starts_with("--") => {
+                bail!("unknown convert option: {other}");
+            }
+            _ => {
+                input.push(arg.to_string());
+                index += 1;
+            }
+        }
+    }
+
+    if input.is_empty() {
+        bail!("convert requires at least one input argument");
+    }
+
+    Ok(ConvertOptions {
+        input,
+        source_language,
+        target_language,
+        before,
+        after,
+        limit,
+        temporary,
+        dictionary,
+        socket,
+        pretty,
+    })
+}
+
+fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String> {
+    let value = args
+        .get(*index + 1)
+        .ok_or_else(|| anyhow!("{flag} requires a value"))?
+        .clone();
+    *index += 2;
+    Ok(value)
 }

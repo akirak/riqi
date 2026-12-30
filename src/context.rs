@@ -1,3 +1,4 @@
+use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -58,37 +59,15 @@ fn apply_change(change: &ChangeValue) -> Option<String> {
 }
 
 #[derive(Debug)]
-pub enum StoreError {
-    UnknownContext,
-    Sql(rusqlite::Error),
-    Json(serde_json::Error),
-    Corrupt(String),
-}
+pub struct UnknownContext;
 
-impl fmt::Display for StoreError {
+impl fmt::Display for UnknownContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StoreError::UnknownContext => write!(f, "unknown context"),
-            StoreError::Sql(e) => write!(f, "sqlite error: {e}"),
-            StoreError::Json(e) => write!(f, "json error: {e}"),
-            StoreError::Corrupt(msg) => write!(f, "corrupt context store: {msg}"),
-        }
+        write!(f, "unknown context")
     }
 }
 
-impl std::error::Error for StoreError {}
-
-impl From<rusqlite::Error> for StoreError {
-    fn from(value: rusqlite::Error) -> Self {
-        StoreError::Sql(value)
-    }
-}
-
-impl From<serde_json::Error> for StoreError {
-    fn from(value: serde_json::Error) -> Self {
-        StoreError::Json(value)
-    }
-}
+impl std::error::Error for UnknownContext {}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -96,8 +75,9 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let conn = Connection::open(path)?;
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)
+            .with_context(|| format!("failed to open database {}", path.display()))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
@@ -116,7 +96,8 @@ impl Store {
                  head_change_id INTEGER REFERENCES changes(id),
                  created_at INTEGER NOT NULL
              );",
-        )?;
+        )
+        .context("failed to initialize database")?;
 
         let stored_secret: Option<Vec<u8>> = conn
             .query_row(
@@ -153,16 +134,16 @@ impl Store {
         self.cursor_secret
     }
 
-    pub fn settings_for_context(&self, context_id: &str) -> Result<ConversionSettings, StoreError> {
+    pub fn settings_for_context(&self, context_id: &str) -> Result<ConversionSettings> {
         let conn = self.conn.lock().expect("store mutex poisoned");
-        load_settings(&conn, context_id)?.ok_or(StoreError::UnknownContext)
+        load_settings(&conn, context_id)?.ok_or(anyhow::Error::from(UnknownContext))
     }
 
     pub fn create_context(
         &self,
         parent_context_id: Option<&str>,
         patch: SettingsPatch,
-    ) -> Result<String, StoreError> {
+    ) -> Result<String> {
         let mut conn = self.conn.lock().expect("store mutex poisoned");
         let tx = conn.transaction()?;
 
@@ -177,7 +158,7 @@ impl Store {
                     .optional()?;
                 match head {
                     Some(head) => head,
-                    None => return Err(StoreError::UnknownContext),
+                    None => return Err(UnknownContext.into()),
                 }
             }
             None => None,
@@ -207,11 +188,7 @@ impl Store {
         Ok(context_id)
     }
 
-    pub fn set_document_description(
-        &self,
-        context_id: &str,
-        change: ChangeValue,
-    ) -> Result<(), StoreError> {
+    pub fn set_document_description(&self, context_id: &str, change: ChangeValue) -> Result<()> {
         let mut conn = self.conn.lock().expect("store mutex poisoned");
         let tx = conn.transaction()?;
         let head: Option<Option<i64>> = tx
@@ -223,7 +200,7 @@ impl Store {
             .optional()?;
         let head = match head {
             Some(head) => head,
-            None => return Err(StoreError::UnknownContext),
+            None => return Err(UnknownContext.into()),
         };
 
         let patch = SettingsPatch {
@@ -245,10 +222,7 @@ impl Store {
     }
 }
 
-fn load_settings(
-    conn: &Connection,
-    context_id: &str,
-) -> Result<Option<ConversionSettings>, StoreError> {
+fn load_settings(conn: &Connection, context_id: &str) -> Result<Option<ConversionSettings>> {
     let head: Option<Option<i64>> = conn
         .query_row(
             "SELECT head_change_id FROM contexts WHERE id = ?1",
@@ -270,13 +244,13 @@ fn load_settings(
             )
             .optional()?;
         let Some((parent_id, patch_json)) = row else {
-            return Err(StoreError::Corrupt(format!("missing change {change_id}")));
+            bail!("corrupt context store: missing change {change_id}");
         };
         let patch: SettingsPatch = serde_json::from_str(&patch_json)?;
         patches.push(patch);
         current = parent_id;
         if patches.len() > 1_000_000 {
-            return Err(StoreError::Corrupt("change chain too long".into()));
+            bail!("corrupt context store: change chain too long");
         }
     }
 
@@ -428,6 +402,6 @@ mod tests {
         let err = store
             .create_context(Some("missing"), SettingsPatch::default())
             .unwrap_err();
-        assert!(matches!(err, StoreError::UnknownContext));
+        assert!(err.downcast_ref::<UnknownContext>().is_some());
     }
 }

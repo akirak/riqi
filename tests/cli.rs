@@ -1,0 +1,170 @@
+use riqi::dictionary::build_kana_dictionary;
+use riqi::server::{ServerConfig, start_server};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tempfile::TempDir;
+
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini_ipadic")
+}
+
+fn build_fixture_dictionary(dir: &TempDir) -> PathBuf {
+    let dict = dir.path().join("dict");
+    build_kana_dictionary(&fixture_dir(), &dict).unwrap();
+    dict
+}
+
+fn riqi_command() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_riqi"))
+}
+
+#[test]
+fn temporary_convert_prints_compact_json_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let dict = build_fixture_dictionary(&dir);
+    let output = riqi_command()
+        .args(["convert", "--temporary", "--dictionary"])
+        .arg(&dict)
+        .arg("かき")
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1);
+    let response: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(response["candidates"][0]["text"], "柿");
+    assert_eq!(response["candidates"][0]["score"], 1000);
+    assert!(response["next_cursor"].is_string());
+}
+
+#[test]
+fn pretty_and_limit_flags_are_applied_and_positional_args_join_with_spaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let dict = build_fixture_dictionary(&dir);
+    let output = riqi_command()
+        .args(["convert", "--temporary", "--dictionary"])
+        .arg(&dict)
+        .args(["--limit", "2", "--pretty", "かき"])
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.lines().count() > 1);
+    let response: Value = serde_json::from_str(&stdout).unwrap();
+    let candidates = response["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["text"], "柿");
+    assert_eq!(candidates[1]["text"], "牡蠣");
+
+    let output = riqi_command()
+        .args(["convert", "--temporary", "--dictionary"])
+        .arg(&dict)
+        .args(["か", "き"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        response["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["text"].as_str().unwrap().contains(' ')),
+        "multiple positional args should join with a space: {response}"
+    );
+}
+
+#[test]
+fn convert_without_temporary_uses_existing_server_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let dict = build_fixture_dictionary(&dir);
+    let socket = dir.path().join("riqi.sock");
+    let handle = start_server(ServerConfig {
+        socket_path: socket.clone(),
+        db_path: dir.path().join("riqi.db"),
+        dictionary_path: dict,
+        workers: 1,
+    })
+    .unwrap();
+
+    let output = riqi_command()
+        .args(["convert", "--socket"])
+        .arg(&socket)
+        .arg("かき")
+        .output()
+        .unwrap();
+    drop(handle);
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["candidates"][0]["text"], "柿");
+}
+
+#[test]
+fn api_errors_print_json_and_exit_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let dict = build_fixture_dictionary(&dir);
+    let output = riqi_command()
+        .args(["convert", "--temporary", "--dictionary"])
+        .arg(&dict)
+        .arg("")
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "invalid_request");
+}
+
+#[test]
+fn local_and_connection_errors_exit_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing_dict = dir.path().join("missing");
+
+    let output = riqi_command()
+        .args(["convert", "--temporary", "--dictionary"])
+        .arg(&missing_dict)
+        .arg("かき")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("dictionary"));
+
+    let missing_socket = dir.path().join("missing.sock");
+    let output = riqi_command()
+        .args(["convert", "--socket"])
+        .arg(&missing_socket)
+        .arg("かき")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("failed to connect"));
+
+    let output = riqi_command()
+        .args(["convert", "--temporary"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("usage"));
+}

@@ -1,7 +1,8 @@
-use crate::context::{ChangeValue, SettingsPatch, Store, StoreError};
+use crate::context::{ChangeValue, SettingsPatch, Store, UnknownContext};
 use crate::converter::{Candidate, KanaConverter};
 use crate::cursor::{CursorCodec, MAX_TOTAL_CANDIDATES};
 use crate::error::{ApiError, ErrorCode};
+use anyhow::{Context, anyhow};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -29,7 +30,7 @@ pub struct ServerConfig {
 struct ConversionJob {
     body: String,
     need: usize,
-    reply: Sender<Result<Vec<Candidate>, String>>,
+    reply: Sender<anyhow::Result<Vec<Candidate>>>,
 }
 
 struct ConversionPool {
@@ -60,7 +61,7 @@ impl ConversionPool {
         Self { sender }
     }
 
-    fn convert(&self, body: String, need: usize) -> Result<Vec<Candidate>, String> {
+    fn convert(&self, body: String, need: usize) -> anyhow::Result<Vec<Candidate>> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.sender
             .send(ConversionJob {
@@ -68,10 +69,10 @@ impl ConversionPool {
                 need,
                 reply: reply_tx,
             })
-            .map_err(|_| "conversion pool is unavailable".to_string())?;
+            .map_err(|_| anyhow!("conversion pool is unavailable"))?;
         reply_rx
             .recv()
-            .map_err(|_| "conversion worker dropped its reply".to_string())?
+            .map_err(|_| anyhow!("conversion worker dropped its reply"))?
     }
 }
 
@@ -101,58 +102,45 @@ impl Drop for ServerHandle {
     }
 }
 
-fn prepare_server(config: &ServerConfig) -> Result<(StdUnixListener, Arc<AppState>), String> {
+fn prepare_server(config: &ServerConfig) -> anyhow::Result<(StdUnixListener, Arc<AppState>)> {
     if let Some(parent) = config.db_path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "failed to create database directory {}: {e}",
-                    parent.display()
-                )
+            fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create database directory {}", parent.display())
             })?;
         }
     }
     if let Some(parent) = config.socket_path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "failed to create socket directory {}: {e}",
-                    parent.display()
-                )
+            fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create socket directory {}", parent.display())
             })?;
         }
     }
 
-    let store = Arc::new(
-        Store::open(&config.db_path).map_err(|e| format!("failed to open database: {e}"))?,
-    );
+    let store = Arc::new(Store::open(&config.db_path)?);
     let converter = KanaConverter::from_directory(&config.dictionary_path)?;
     let pool = ConversionPool::new(converter, config.workers.max(1));
     let cursor = CursorCodec::new(store.cursor_secret());
 
     match fs::symlink_metadata(&config.socket_path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            fs::remove_file(&config.socket_path)
-                .map_err(|e| format!("failed to remove stale socket: {e}"))?;
+            fs::remove_file(&config.socket_path).context("failed to remove stale socket")?;
         }
         Ok(_) => {
-            return Err(format!(
+            return Err(anyhow!(
                 "socket path exists and is not a socket: {}",
                 config.socket_path.display()
             ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("failed to inspect socket path: {e}")),
+        Err(e) => return Err(e).context("failed to inspect socket path"),
     }
 
-    let listener = StdUnixListener::bind(&config.socket_path).map_err(|e| {
-        format!(
-            "failed to bind socket {}: {e}",
-            config.socket_path.display()
-        )
-    })?;
+    let listener = StdUnixListener::bind(&config.socket_path)
+        .with_context(|| format!("failed to bind socket {}", config.socket_path.display()))?;
     fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))
-        .map_err(|e| format!("failed to set socket permissions: {e}"))?;
+        .context("failed to set socket permissions")?;
 
     let state = Arc::new(AppState {
         store,
@@ -172,11 +160,7 @@ fn accept_loop(listener: StdUnixListener, state: Arc<AppState>, shutdown: Arc<At
                 let state = Arc::clone(&state);
                 thread::spawn(move || {
                     if let Err(err) = handle_connection(stream, state) {
-                        if err.kind() != std::io::ErrorKind::BrokenPipe
-                            && err.kind() != std::io::ErrorKind::UnexpectedEof
-                        {
-                            eprintln!("riqi: connection error: {err}");
-                        }
+                        eprintln!("riqi: connection error: {err:#}");
                     }
                 });
             }
@@ -190,7 +174,7 @@ fn accept_loop(listener: StdUnixListener, state: Arc<AppState>, shutdown: Arc<At
     }
 }
 
-pub fn start_server(config: ServerConfig) -> Result<ServerHandle, String> {
+pub fn start_server(config: ServerConfig) -> anyhow::Result<ServerHandle> {
     let (listener, state) = prepare_server(&config)?;
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_thread = Arc::clone(&shutdown);
@@ -202,14 +186,16 @@ pub fn start_server(config: ServerConfig) -> Result<ServerHandle, String> {
     })
 }
 
-pub fn serve(config: ServerConfig) -> Result<(), String> {
+pub fn serve(config: ServerConfig) -> anyhow::Result<()> {
     let (listener, state) = prepare_server(&config)?;
     accept_loop(listener, state, Arc::new(AtomicBool::new(false)));
     Ok(())
 }
 
-fn handle_connection(stream: UnixStream, state: Arc<AppState>) -> std::io::Result<()> {
-    let read_stream = stream.try_clone()?;
+fn handle_connection(stream: UnixStream, state: Arc<AppState>) -> anyhow::Result<()> {
+    let read_stream = stream
+        .try_clone()
+        .context("failed to clone connection stream")?;
     let mut reader = BufReader::new(read_stream);
     let mut writer = stream;
     let mut session = Session { context_id: None };
@@ -217,7 +203,9 @@ fn handle_connection(stream: UnixStream, state: Arc<AppState>) -> std::io::Resul
 
     loop {
         line.clear();
-        let read = reader.read_line(&mut line)?;
+        let read = reader
+            .read_line(&mut line)
+            .context("failed to read request")?;
         if read == 0 {
             break;
         }
@@ -234,9 +222,11 @@ fn handle_connection(stream: UnixStream, state: Arc<AppState>) -> std::io::Resul
             Ok(value) => value,
             Err(err) => err.to_json(),
         };
-        let mut encoded = serde_json::to_vec(&response).map_err(std::io::Error::other)?;
+        let mut encoded = serde_json::to_vec(&response).context("failed to encode response")?;
         encoded.push(b'\n');
-        writer.write_all(&encoded)?;
+        writer
+            .write_all(&encoded)
+            .context("failed to write response")?;
         writer.flush().ok();
     }
     Ok(())
@@ -424,7 +414,7 @@ fn handle_convert(
         MAX_TOTAL_CANDIDATES
     };
     let all = state.pool.convert(body.to_string(), need).map_err(|err| {
-        eprintln!("riqi: conversion failed: {err}");
+        eprintln!("riqi: conversion failed: {err:#}");
         ApiError::new(ErrorCode::ConversionFailed, "conversion failed")
     })?;
 
@@ -552,12 +542,11 @@ fn is_supported_pair(source: &str, target: &str) -> bool {
     is_supported_source_language(source) && is_supported_target_language(target)
 }
 
-fn map_store_error(err: StoreError) -> ApiError {
-    match err {
-        StoreError::UnknownContext => ApiError::new(ErrorCode::UnknownContext, "unknown context"),
-        other => {
-            eprintln!("riqi: storage error: {other}");
-            ApiError::new(ErrorCode::ConversionFailed, "internal storage error")
-        }
+fn map_store_error(err: anyhow::Error) -> ApiError {
+    if err.downcast_ref::<UnknownContext>().is_some() {
+        ApiError::new(ErrorCode::UnknownContext, "unknown context")
+    } else {
+        eprintln!("riqi: storage error: {err:#}");
+        ApiError::new(ErrorCode::ConversionFailed, "internal storage error")
     }
 }
