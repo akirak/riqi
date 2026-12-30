@@ -17,7 +17,12 @@
   # };
 
   outputs =
-    inputs@{ nixpkgs, flake-parts, ... }:
+    inputs@{
+      self,
+      nixpkgs,
+      flake-parts,
+      ...
+    }:
     let
       # For details on these options, See
       # https://github.com/oxalica/rust-overlay?tab=readme-ov-file#cheat-sheet-common-usage-of-rust-bin
@@ -46,6 +51,14 @@
           commonArgs,
           ...
         }:
+        let
+          riqi = craneLib.buildPackage (
+            commonArgs
+            // {
+              cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+            }
+          );
+        in
         {
           _module.args = {
             pkgs = import nixpkgs {
@@ -60,7 +73,15 @@
               pname = "riqi";
               version = "0";
 
-              src = craneLib.cleanCargoSource (craneLib.path ./.);
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./Cargo.toml
+                  ./Cargo.lock
+                  ./src
+                  ./assets
+                ];
+              };
 
               # nativeBuildInputs = [
               #   pkgs.pkg-config
@@ -72,13 +93,30 @@
             };
           };
 
-          # Build the executable package.
-          packages.default = craneLib.buildPackage (
-            commonArgs
-            // {
-              cargoArtifacts = craneLib.buildDepsOnly commonArgs;
-            }
-          );
+          packages = {
+            default = riqi;
+
+            dictionary =
+              pkgs.runCommand "riqi-dictionary-0"
+                {
+                  nativeBuildInputs = [
+                    riqi
+                    pkgs.gnutar
+                    pkgs.gzip
+                  ];
+
+                  ipadic = pkgs.fetchurl {
+                    url = "https://Lindera.dev/mecab-ipadic-2.7.0-20250920.tar.gz";
+                    hash = "sha256-p7qfZF/+cJTlauHEqB0QDfj7seKLvheSYi6XKOFi2z0=";
+                  };
+                }
+                ''
+                  mkdir -p source "$out"
+                  tar -xzf "$ipadic" --strip-components=1 -C source
+                  riqi build-dictionary --source source --output "$out"
+                  install -m 0644 source/COPYING "$out/COPYING"
+                '';
+          };
 
           devShells.default = craneLib.devShell {
             inputsFrom = [
@@ -111,5 +149,8 @@
             };
           };
         };
+    }
+    // {
+      homeManagerModules.default = import ./nix/home-manager.nix { inherit self; };
     };
 }

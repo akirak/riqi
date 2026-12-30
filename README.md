@@ -32,6 +32,23 @@ cargo run -- convert --temporary --pretty --limit 3 --dictionary .riqi/dictionar
 cargo run -- repl --temporary --dictionary .riqi/dictionary
 ```
 
+## Home-manager module
+
+The flake exports `homeManagerModules.default`. When the flake is available as `riqi`, a home-manager
+configuration can run the server as a systemd user service:
+
+```nix
+{
+  imports = [ riqi.homeManagerModules.default ];
+  services.riqi.enable = true;
+}
+```
+
+By default the socket is `$XDG_RUNTIME_DIR/riqi/riqi.sock`, the SQLite database is
+`$XDG_STATE_HOME/riqi/riqi.db`, and the dictionary is built in the Nix store from pinned IPADIC
+(including the IPADIC `COPYING` file). All of these, plus `package` and `workers`, are overridable
+under `services.riqi`.
+
 ## Dictionary license
 
 `just download-dictionary` downloads the MeCab IPADIC archive `mecab-ipadic-2.7.0-20250920.tar.gz`
