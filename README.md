@@ -32,6 +32,12 @@ cargo run -- convert --temporary --pretty --limit 3 --dictionary .riqi/dictionar
 cargo run -- repl --temporary --dictionary .riqi/dictionary
 ```
 
+Generate a completion script for your shell (`bash`, `elvish`, `fish`, `powershell`, or `zsh`):
+
+```sh
+cargo run -- completions bash > riqi.bash
+```
+
 ## Home-manager module
 
 The flake exports `homeManagerModules.default`. When the flake is available as `riqi`, a home-manager
