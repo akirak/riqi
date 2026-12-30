@@ -1,8 +1,9 @@
 use riqi::dictionary::build_kana_dictionary;
 use riqi::server::{ServerConfig, start_server};
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 fn fixture_dir() -> PathBuf {
@@ -87,6 +88,38 @@ fn pretty_and_limit_flags_are_applied_and_positional_args_join_with_spaces() {
             .any(|c| c["text"].as_str().unwrap().contains(' ')),
         "multiple positional args should join with a space: {response}"
     );
+}
+
+#[test]
+fn repl_prints_plain_candidates_for_each_input_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let dict = build_fixture_dictionary(&dir);
+    let mut child = riqi_command()
+        .args(["repl", "--temporary", "--dictionary"])
+        .arg(&dict)
+        .args(["--limit", "2"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all("かき\n\nカキ\n".as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "ja-Hira|ja > 柿\n牡蠣\nja-Hira|ja > ja-Hira|ja > 柿\n牡蠣\nja-Hira|ja > "
+    );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow, bail};
-use riqi::client::{ConvertOptions, run_convert};
+use riqi::client::{ConvertOptions, QueryOptions, ReplOptions, run_convert, run_repl};
 use riqi::dictionary::build_kana_dictionary;
 use riqi::server::{ServerConfig, serve};
 use std::env;
@@ -10,6 +10,16 @@ enum Command {
     Serve(ServerConfig),
     BuildDictionary { source: PathBuf, output: PathBuf },
     Convert(ConvertOptions),
+    Repl(ReplOptions),
+}
+
+struct ParsedConversionFlags {
+    input: Vec<String>,
+    query: QueryOptions,
+    temporary: bool,
+    dictionary: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    pretty: bool,
 }
 
 fn main() -> ExitCode {
@@ -52,6 +62,13 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Ok(Command::Repl(options)) => match run_repl(&options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("riqi: {err:#}");
+                ExitCode::from(2)
+            }
+        },
         Err(err) => {
             eprintln!("riqi: {err:#}");
             eprintln!("usage:");
@@ -60,6 +77,10 @@ fn main() -> ExitCode {
             eprintln!(
                 "  riqi convert [--temporary] [--pretty] [--source-language TAG] [--target-language TAG] \
                  [--before TEXT] [--after TEXT] [--limit N] [--dictionary PATH] [--socket PATH] INPUT..."
+            );
+            eprintln!(
+                "  riqi repl [--temporary] [--source-language TAG] [--target-language TAG] [--before TEXT] \
+                 [--after TEXT] [--limit N] [--dictionary PATH] [--socket PATH]"
             );
             ExitCode::from(2)
         }
@@ -77,6 +98,7 @@ fn parse_command() -> Result<Command> {
         "serve" => parse_serve(&rest).map(Command::Serve),
         "build-dictionary" => parse_build_dictionary(&rest),
         "convert" => parse_convert(&rest).map(Command::Convert),
+        "repl" => parse_repl(&rest).map(Command::Repl),
         other => bail!("unknown subcommand: {other}"),
     }
 }
@@ -148,13 +170,13 @@ fn parse_build_dictionary(args: &[String]) -> Result<Command> {
     Ok(Command::BuildDictionary { source, output })
 }
 
-fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
+fn parse_common_flags(
+    args: &[String],
+    command_name: &str,
+    allow_pretty: bool,
+) -> Result<ParsedConversionFlags> {
     let mut input = Vec::new();
-    let mut source_language = None;
-    let mut target_language = None;
-    let mut before = None;
-    let mut after = None;
-    let mut limit = None;
+    let mut query = QueryOptions::default();
     let mut temporary = false;
     let mut dictionary = None;
     let mut socket = None;
@@ -175,7 +197,7 @@ fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
                 end_of_options = true;
                 index += 1;
             }
-            "--pretty" => {
+            "--pretty" if allow_pretty => {
                 pretty = true;
                 index += 1;
             }
@@ -184,20 +206,20 @@ fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
                 index += 1;
             }
             "--source-language" => {
-                source_language = Some(next_value(args, &mut index, arg)?);
+                query.source_language = Some(next_value(args, &mut index, arg)?);
             }
             "--target-language" => {
-                target_language = Some(next_value(args, &mut index, arg)?);
+                query.target_language = Some(next_value(args, &mut index, arg)?);
             }
             "--before" => {
-                before = Some(next_value(args, &mut index, arg)?);
+                query.before = Some(next_value(args, &mut index, arg)?);
             }
             "--after" => {
-                after = Some(next_value(args, &mut index, arg)?);
+                query.after = Some(next_value(args, &mut index, arg)?);
             }
             "--limit" => {
                 let value = next_value(args, &mut index, arg)?;
-                limit = Some(
+                query.limit = Some(
                     value
                         .parse::<usize>()
                         .context("--limit must be a non-negative integer")?,
@@ -210,7 +232,7 @@ fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
                 socket = Some(PathBuf::from(next_value(args, &mut index, arg)?));
             }
             other if other.starts_with("--") => {
-                bail!("unknown convert option: {other}");
+                bail!("unknown {command_name} option: {other}");
             }
             _ => {
                 input.push(arg.to_string());
@@ -219,21 +241,41 @@ fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
         }
     }
 
-    if input.is_empty() {
-        bail!("convert requires at least one input argument");
-    }
-
-    Ok(ConvertOptions {
+    Ok(ParsedConversionFlags {
         input,
-        source_language,
-        target_language,
-        before,
-        after,
-        limit,
+        query,
         temporary,
         dictionary,
         socket,
         pretty,
+    })
+}
+
+fn parse_convert(args: &[String]) -> Result<ConvertOptions> {
+    let parsed = parse_common_flags(args, "convert", true)?;
+    if parsed.input.is_empty() {
+        bail!("convert requires at least one input argument");
+    }
+    Ok(ConvertOptions {
+        input: parsed.input,
+        query: parsed.query,
+        temporary: parsed.temporary,
+        dictionary: parsed.dictionary,
+        socket: parsed.socket,
+        pretty: parsed.pretty,
+    })
+}
+
+fn parse_repl(args: &[String]) -> Result<ReplOptions> {
+    let parsed = parse_common_flags(args, "repl", false)?;
+    if !parsed.input.is_empty() {
+        bail!("repl does not take positional input arguments");
+    }
+    Ok(ReplOptions {
+        query: parsed.query,
+        temporary: parsed.temporary,
+        dictionary: parsed.dictionary,
+        socket: parsed.socket,
     })
 }
 
