@@ -169,7 +169,7 @@ This function should be manually hooked in each mode."
                        "Japanese"
                        #'riqi-mode
                        "Riqi"
-                       "Riqi ")
+                       " Riqi")
 
 (defun riqi-mode-disable ()
   (interactive)
