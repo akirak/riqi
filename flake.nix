@@ -58,6 +58,23 @@
               cargoArtifacts = craneLib.buildDepsOnly commonArgs;
             }
           );
+
+          docsSource = lib.fileset.toSource {
+            root = ./docs;
+            fileset = lib.fileset.unions [
+              ./docs/book.toml
+              ./docs/src
+            ];
+          };
+
+          docs =
+            pkgs.runCommand "riqi-docs-0"
+              {
+                nativeBuildInputs = [ pkgs.mdbook ];
+              }
+              ''
+                mdbook build ${docsSource} --dest-dir "$out"
+              '';
         in
         {
           _module.args = {
@@ -95,6 +112,7 @@
 
           packages = {
             default = riqi;
+            inherit docs;
 
             dictionary =
               pkgs.runCommand "riqi-dictionary-0"
@@ -125,6 +143,7 @@
             ];
 
             packages = [
+              pkgs.mdbook
               pkgs.rust-analyzer-unwrapped
               # If your repository is a polyglot project, add other dependencies
               # such as corepack, typescript, etc.

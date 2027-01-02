@@ -1,0 +1,12 @@
+[book]
+title = "Riqi User Guide"
+authors = ["Akira Komamura"]
+description = "User documentation for Riqi, an offline kana-kanji conversion server and Emacs input method."
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "auto"
+git-repository-url = "https://github.com/akirak/riqi"
+edit-url-template = "https://github.com/akirak/riqi/edit/master/docs/{path}"
+site-url = "/riqi/"
