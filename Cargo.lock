@@ -976,6 +976,7 @@ dependencies = [
  "clap_complete",
  "csv",
  "hmac",
+ "libc",
  "lindera",
  "lindera-dictionary",
  "rusqlite",

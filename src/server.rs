@@ -6,6 +6,7 @@ use anyhow::{Context, anyhow};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener as StdUnixListener, UnixStream};
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 100;
 const DEFAULT_SOURCE_LANGUAGE: &str = "ja-Hira";
 const DEFAULT_TARGET_LANGUAGE: &str = "ja";
+const SD_LISTEN_FDS_START: RawFd = 3;
 
 pub struct ServerConfig {
     pub socket_path: PathBuf,
@@ -102,18 +104,43 @@ impl Drop for ServerHandle {
     }
 }
 
+fn systemd_listener() -> anyhow::Result<Option<StdUnixListener>> {
+    let listen_pid = match std::env::var("LISTEN_PID") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(err) => return Err(err).context("failed to read LISTEN_PID"),
+    };
+    let listen_fds = match std::env::var("LISTEN_FDS") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(err) => return Err(err).context("failed to read LISTEN_FDS"),
+    };
+    let pid: u32 = listen_pid.parse().context("invalid LISTEN_PID")?;
+    if pid != std::process::id() {
+        return Ok(None);
+    }
+    let count: usize = listen_fds.parse().context("invalid LISTEN_FDS")?;
+    if count == 0 {
+        return Ok(None);
+    }
+    if count != 1 {
+        anyhow::bail!("expected exactly one socket activation descriptor, got {count}");
+    }
+
+    // SAFETY: LISTEN_PID matched this process and LISTEN_FDS reported one
+    // descriptor, which systemd passes starting at file descriptor 3.
+    let listener = unsafe { StdUnixListener::from_raw_fd(SD_LISTEN_FDS_START) };
+    listener
+        .set_nonblocking(false)
+        .context("failed to configure socket activation listener")?;
+    Ok(Some(listener))
+}
+
 fn prepare_server(config: &ServerConfig) -> anyhow::Result<(StdUnixListener, Arc<AppState>)> {
     if let Some(parent) = config.db_path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).with_context(|| {
                 format!("failed to create database directory {}", parent.display())
-            })?;
-        }
-    }
-    if let Some(parent) = config.socket_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create socket directory {}", parent.display())
             })?;
         }
     }
@@ -123,24 +150,40 @@ fn prepare_server(config: &ServerConfig) -> anyhow::Result<(StdUnixListener, Arc
     let pool = ConversionPool::new(converter, config.workers.max(1));
     let cursor = CursorCodec::new(store.cursor_secret());
 
-    match fs::symlink_metadata(&config.socket_path) {
-        Ok(meta) if meta.file_type().is_socket() => {
-            fs::remove_file(&config.socket_path).context("failed to remove stale socket")?;
-        }
-        Ok(_) => {
-            return Err(anyhow!(
-                "socket path exists and is not a socket: {}",
-                config.socket_path.display()
-            ));
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).context("failed to inspect socket path"),
-    }
+    let listener = match systemd_listener()? {
+        Some(listener) => listener,
+        None => {
+            if let Some(parent) = config.socket_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).with_context(|| {
+                        format!("failed to create socket directory {}", parent.display())
+                    })?;
+                }
+            }
 
-    let listener = StdUnixListener::bind(&config.socket_path)
-        .with_context(|| format!("failed to bind socket {}", config.socket_path.display()))?;
-    fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))
-        .context("failed to set socket permissions")?;
+            match fs::symlink_metadata(&config.socket_path) {
+                Ok(meta) if meta.file_type().is_socket() => {
+                    fs::remove_file(&config.socket_path)
+                        .context("failed to remove stale socket")?;
+                }
+                Ok(_) => {
+                    return Err(anyhow!(
+                        "socket path exists and is not a socket: {}",
+                        config.socket_path.display()
+                    ));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).context("failed to inspect socket path"),
+            }
+
+            let listener = StdUnixListener::bind(&config.socket_path).with_context(|| {
+                format!("failed to bind socket {}", config.socket_path.display())
+            })?;
+            fs::set_permissions(&config.socket_path, fs::Permissions::from_mode(0o660))
+                .context("failed to set socket permissions")?;
+            listener
+        }
+    };
 
     let state = Arc::new(AppState {
         store,

@@ -41,10 +41,12 @@ If your configuration imports the flake under a different attribute name, use th
 
 ## What the module generates
 
-When enabled, the module defines the systemd user service `riqi`:
+When enabled, the module defines the systemd user socket `riqi` and service `riqi`:
 
-- It starts `riqi serve` with the configured socket, database, dictionary, and optional workers.
-- It sets `Restart=on-failure`, `RuntimeDirectory=riqi`, and `StateDirectory=riqi`, and installs the unit into `default.target`.
+- The socket unit listens on the configured socket with mode `0660`, creates its parent directory when needed, and is installed into `sockets.target`.
+- The server starts on demand when a client connects to the socket. A manual `systemctl --user start riqi` starts the socket and service together.
+- The service runs `riqi serve` with the configured socket, database, dictionary, and optional workers; it sets `Restart=on-failure` and `StateDirectory=riqi`.
+- The service receives the socket through systemd socket activation instead of binding the socket path itself.
 - The database defaults to the user's XDG state directory and the socket defaults to the user's XDG runtime directory, so the default configuration does not require root access.
 
 This module runs a per-user server and therefore isolates contexts and sessions per user. For a shared multi-user deployment, see the system service notes in [Server](server.md).

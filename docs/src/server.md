@@ -21,11 +21,11 @@ The default paths are intended for a system service. A regular user should pass 
 
 Before accepting connections, `riqi serve`:
 
-1. Creates parent directories for the database path and socket path when they do not exist.
+1. Creates parent directories for the database path when they do not exist.
 2. Opens the SQLite database in WAL mode and creates or validates the schema (`meta`, `changes`, `contexts`). A cursor-signing secret is stored in `meta` on first use and reused across restarts.
 3. Loads the dictionary from `--dictionary` and starts the conversion worker threads.
-4. Checks the socket path. A stale socket file is removed; any other existing non-socket path is an error.
-5. Binds the socket, sets its permissions to `0660`, and starts accepting connections.
+4. Obtains the listening socket. When started by systemd with `LISTEN_PID` matching the process and one descriptor in `LISTEN_FDS`, it uses the inherited socket and leaves the socket path untouched. Otherwise, it creates the socket parent directory when missing, removes a stale socket file (any other existing non-socket path is an error), binds the socket, and sets its permissions to `0660`.
+5. Starts accepting connections.
 
 The process runs in the foreground and writes connection or conversion errors to standard error. Use a service manager such as systemd (or the Home Manager module) to supervise it.
 
@@ -59,4 +59,4 @@ Restart=on-failure
 WantedBy=default.target
 ```
 
-With Nix, prefer the [Home Manager module](home-manager.md), which generates the service definition and the dictionary derivation.
+With Nix, prefer the [Home Manager module](home-manager.md), which generates the socket and service units and the dictionary derivation. The module uses systemd socket activation, so the service receives the listening socket from `riqi.socket` instead of binding the path itself.

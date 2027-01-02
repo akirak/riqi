@@ -54,10 +54,23 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.user.services.riqi = {
-      Unit.Description = "riqi kana-kanji conversion server";
+    systemd.user.sockets.riqi = {
+      Unit.Description = "riqi kana-kanji conversion server socket";
 
-      Install.WantedBy = [ "default.target" ];
+      Socket = {
+        ListenStream = cfg.socket;
+        SocketMode = "0660";
+      };
+
+      Install.WantedBy = [ "sockets.target" ];
+    };
+
+    systemd.user.services.riqi = {
+      Unit = {
+        Description = "riqi kana-kanji conversion server";
+        Requires = [ "riqi.socket" ];
+        After = [ "riqi.socket" ];
+      };
 
       Service = {
         ExecStart = lib.escapeShellArgs (
@@ -77,7 +90,6 @@ in
           ]
         );
         Restart = "on-failure";
-        RuntimeDirectory = "riqi";
         StateDirectory = "riqi";
       };
     };
