@@ -47,9 +47,6 @@ repl:
 serve:
     cargo run --quiet -- serve --socket .riqi/riqi.sock --db .riqi/riqi.db --dictionary .riqi/dictionary
 
-test:
-    cargo test
-
 test-emacs:
     emacs -Q --batch -L frontend/emacs -L frontend/emacs/test -l ert -l frontend/emacs/test/riqi-decode-test.el -l frontend/emacs/test/riqi-posframe-test.el -l frontend/emacs/test/riqi-client-test.el -l frontend/emacs/test/riqi-mode-test.el -f ert-run-tests-batch-and-exit
 
@@ -58,10 +55,3 @@ docs:
 
 docs-serve:
     mdbook serve docs --dest-dir target/docs
-
-fmt:
-    cargo fmt
-
-clean:
-    cargo clean
-    rm -rf .riqi
