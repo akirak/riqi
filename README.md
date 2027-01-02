@@ -4,16 +4,11 @@ Riqi (Rì Qǐ; 日企) is a Japanese input method for Emacs and a kana-kanji con
 
 ## Documentation
 
-See the user documentatiokn.
+See <https://akirak.github.io/riqi/>.
 
 ## Development
 
-See <./CONTRIBUTING.md>.
-
-## Documentation
-
-User documentation lives in `docs/src` and is published at <https://akirak.github.io/riqi/>.
-Build it locally with `just docs` (output in `target/docs`) or preview it with `just docs-serve`.
+See [CONTRIBUTING](./CONTRIBUTING.md).
 
 ## Licenses
 
