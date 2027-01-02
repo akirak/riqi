@@ -19,6 +19,16 @@ Create a new issue in the Linear project.
 
 Read the referenced Linear issue by its identifier.
 
+## Tooling
+
+Linear's official MCP server is configured for omp in `.omp/mcp.json` as the `linear` server: `https://mcp.linear.app/mcp` (Streamable HTTP), authenticated per profile via OAuth (`/mcp reauth linear`). Credentials live in omp's auth storage, never in the repo.
+
 ## Wayfinding operations
 
-Not configured yet. Add project and tooling details (Linear API, MCP, or CLI) here when available.
+- **Map**: an issue labelled `wayfinder:map`.
+- **Tickets**: child issues of the map, using Linear's native parent/child sub-issues.
+- **Ticket type**: a `wayfinder:<type>` label (`research`, `prototype`, `grilling`, `task`); `wayfinder:` labels are the only labels a map and its tickets carry.
+- **Blocking**: Linear's native `blocked by` / `blocks` relations.
+- **Claim**: assign the issue to yourself; the assignee is the claim. An open, unassigned ticket is unclaimed.
+- **Frontier**: open children of the map whose blockers are all closed and that have no assignee.
+- **Close / resolve**: post the answer as a comment, move the issue to the completed state, and update the map's Decisions-so-far.
