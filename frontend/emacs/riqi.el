@@ -48,6 +48,7 @@
 (require 'riqi-decode)
 (require 'riqi-client)
 (require 'riqi-posframe)
+(require 'xdg)
 
 (declare-function electric-pair-syntax-info "elec-pair")
 (declare-function riqi-katakana-mode "riqi-katakana")
@@ -108,7 +109,7 @@ and vanishes the space."
   (let ((socket (getenv "RIQI_SOCKET")))
     (if (and socket (not (string-empty-p socket)))
         socket
-      "/run/riqi/riqi.sock"))
+      (file-name-concat (xdg-runtime-dir) "riqi/riqi.sock")))
   "UNIX socket file used to connect to the Riqi server."
   :type 'file
   :group 'riqi)
