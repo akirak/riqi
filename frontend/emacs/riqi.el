@@ -380,6 +380,252 @@ The result is a cons cell (BEFORE . AFTER), with nil values when
       candidate
     (alist-get 'text candidate)))
 
+(cl-defstruct (riqi--segment (:constructor riqi--make-segment)
+                              (:copier nil))
+  text source start end candidates cursor selection loaded)
+
+(defvar-local riqi--segments nil)
+(defvar-local riqi--segment-index 0)
+(defvar-local riqi--segments-overlay nil)
+(defvar-local riqi--segments-original nil)
+(defvar-local riqi--segments-counter nil)
+(defvar-local riqi--segments-original-text nil)
+(defvar-local riqi--segments-forward-char nil)
+
+(defvar riqi-segments-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-f") #'riqi-segments-next)
+    (define-key map (kbd "C-b") #'riqi-segments-previous)
+    (define-key map (kbd "C-n") #'riqi-segments-next-candidate)
+    (define-key map (kbd "C-p") #'riqi-segments-previous-candidate)
+    (define-key map (kbd "RET") #'riqi-segments-accept)
+    (define-key map (kbd "C-g") #'riqi-segments-cancel)
+    map))
+
+(define-minor-mode riqi-segments-mode
+  "Adjust candidate segments after conversion.
+
+Use `C-f' and `C-b' to move between segments, `C-n' and `C-p' to
+reconvert the current segment, `RET' to accept, and `C-g' to
+restore the original body."
+  :lighter " Seg"
+  :keymap riqi-segments-mode-map)
+
+(defun riqi--segments-ensure-active ()
+  (unless (and riqi-segments-mode riqi--segments)
+    (user-error "No active segment selection")))
+
+(defun riqi--segments-current ()
+  (nth riqi--segment-index riqi--segments))
+
+(defun riqi--segments-apply-properties ()
+  (let ((counter riqi--segments-counter))
+    (dolist (segment riqi--segments)
+      (let ((start (marker-position (riqi--segment-start segment)))
+            (end (marker-position (riqi--segment-end segment))))
+        (when (and start end (< start end))
+          (put-text-property start end 'riqi--counter counter)))))
+  (when-let* ((first (car riqi--segments))
+              (start (marker-position (riqi--segment-start first)))
+              (end (marker-position (riqi--segment-end first)))
+              ((< start end)))
+    (put-text-property start (1+ start)
+                       'riqi-original riqi--segments-original-text)))
+
+(defun riqi--segments-highlight ()
+  (when-let* ((overlay riqi--segments-overlay)
+              (segment (riqi--segments-current))
+              (start (marker-position (riqi--segment-start segment)))
+              (end (marker-position (riqi--segment-end segment))))
+    (move-overlay overlay start end)))
+
+(defun riqi--segments-cleanup ()
+  (when riqi--segments-overlay
+    (delete-overlay riqi--segments-overlay))
+  (dolist (segment riqi--segments)
+    (set-marker (riqi--segment-start segment) nil)
+    (set-marker (riqi--segment-end segment) nil))
+  (setq riqi--segments nil
+        riqi--segment-index 0
+        riqi--segments-overlay nil
+        riqi--segments-original nil
+        riqi--segments-counter nil
+        riqi--segments-original-text nil
+        riqi--segments-forward-char nil)
+  (when riqi-segments-mode
+    (riqi-segments-mode -1)))
+
+(defun riqi--segments-rebuild-markers (pos)
+  (dolist (segment riqi--segments)
+    (set-marker (riqi--segment-start segment) pos)
+    (setq pos (+ pos (length (riqi--segment-text segment))))
+    (set-marker (riqi--segment-end segment) pos)))
+
+(defun riqi--segments-start (candidate begin end counter forward-char)
+  (let* ((segments (alist-get 'segments candidate))
+         (original (riqi--original begin end))
+         (original-buffer (buffer-substring begin end))
+         (result nil))
+    (goto-char begin)
+    (delete-region begin end)
+    (dolist (item segments)
+      (let* ((text (or (alist-get 'text item) ""))
+             (source (or (alist-get 'source item) "")))
+        (insert text)
+        (push (riqi--make-segment :text text
+                                  :source source
+                                  :start (point-marker)
+                                  :end (point-marker)
+                                  :candidates nil
+                                  :cursor nil
+                                  :selection nil
+                                  :loaded nil)
+              result)))
+    (setq riqi--segments (nreverse result)
+          riqi--segment-index 0
+          riqi--segments-original original-buffer
+          riqi--segments-counter counter
+          riqi--segments-original-text original
+          riqi--segments-forward-char forward-char)
+    (riqi--segments-rebuild-markers begin)
+    (let ((first (car riqi--segments)))
+      (setq riqi--segments-overlay
+            (make-overlay (marker-position (riqi--segment-start first))
+                          (marker-position (riqi--segment-end first)))))
+    (overlay-put riqi--segments-overlay 'face 'riqi-posframe-active-face)
+    (overlay-put riqi--segments-overlay 'priority 1)
+    (riqi--segments-apply-properties)
+    (riqi-segments-mode 1)
+    (riqi--segments-highlight)))
+
+(defun riqi-segments-next ()
+  "Move to the next candidate segment."
+  (interactive)
+  (riqi--segments-ensure-active)
+  (when (< riqi--segment-index (1- (length riqi--segments)))
+    (setq riqi--segment-index (1+ riqi--segment-index))
+    (riqi--segments-highlight)))
+
+(defun riqi-segments-previous ()
+  "Move to the previous candidate segment."
+  (interactive)
+  (riqi--segments-ensure-active)
+  (when (> riqi--segment-index 0)
+    (setq riqi--segment-index (1- riqi--segment-index))
+    (riqi--segments-highlight)))
+
+(defun riqi--segments-replace (segment text)
+  (let* ((region-start
+          (marker-position (riqi--segment-start (car riqi--segments))))
+         (start (marker-position (riqi--segment-start segment)))
+         (end (marker-position (riqi--segment-end segment))))
+    (goto-char start)
+    (delete-region start end)
+    (insert text)
+    (setf (riqi--segment-text segment) text)
+    (riqi--segments-rebuild-markers region-start)
+    (riqi--segments-apply-properties)
+    (riqi--segments-highlight)))
+
+(defun riqi--segments-cycle (delta)
+  (riqi--segments-ensure-active)
+  (let* ((segment (riqi--segments-current))
+         (source (or (riqi--segment-source segment) "")))
+    (when (string-empty-p source)
+      (user-error "Segment has no source text to reconvert"))
+    (let* ((start (marker-position (riqi--segment-start segment)))
+           (end (marker-position (riqi--segment-end segment)))
+           (surrounding (riqi--surrounding-text start end))
+           (before (car surrounding))
+           (after (cdr surrounding))
+           (limit riqi-candidate-limit))
+      (condition-case err
+          (progn
+            (unless (riqi--segment-loaded segment)
+              (let ((response (riqi--convert source before after limit nil)))
+                (setf (riqi--segment-candidates segment) (alist-get 'candidates response)
+                      (riqi--segment-cursor segment) (alist-get 'next_cursor response)
+                      (riqi--segment-selection segment)
+                      (cl-position-if
+                       (lambda (candidate)
+                         (equal (riqi--candidate-text candidate)
+                                (riqi--segment-text segment)))
+                       (riqi--segment-candidates segment))
+                      (riqi--segment-loaded segment) t)))
+            (let* ((candidates (riqi--segment-candidates segment))
+                   (selection (riqi--segment-selection segment)))
+              (cond
+               ((null candidates)
+                (setf (riqi--segment-selection segment) nil))
+               ((> delta 0)
+                (let ((target (if selection (1+ selection) 0)))
+                  (when (and (>= target (length candidates))
+                             (riqi--segment-cursor segment))
+                    (let ((page (riqi--convert source before after limit
+                                               (riqi--segment-cursor segment))))
+                      (setf (riqi--segment-cursor segment)
+                            (alist-get 'next_cursor page))
+                      (let ((more (alist-get 'candidates page)))
+                        (if more
+                            (setf (riqi--segment-candidates segment)
+                                  (append candidates more))
+                          (setf (riqi--segment-cursor segment) nil)))))
+                  (setq candidates (riqi--segment-candidates segment))
+                  (when (> (length candidates) 0)
+                    (setq target (min target (1- (length candidates))))
+                    (setf (riqi--segment-selection segment) target)
+                    (riqi--segments-replace
+                     segment (riqi--candidate-text (nth target candidates))))))
+               (t
+                (when selection
+                  (let ((target (max 0 (1- selection))))
+                    (setf (riqi--segment-selection segment) target)
+                    (riqi--segments-replace
+                     segment (riqi--candidate-text (nth target candidates)))))))))
+        (riqi-client-error
+         (riqi--signal-user-error err))))))
+
+(defun riqi-segments-next-candidate ()
+  "Reconvert the current segment to its next candidate."
+  (interactive)
+  (riqi--segments-cycle 1))
+
+(defun riqi-segments-previous-candidate ()
+  "Reconvert the current segment to its previous candidate."
+  (interactive)
+  (riqi--segments-cycle -1))
+
+(defun riqi-segments-accept ()
+  "Accept all segments and leave segments mode."
+  (interactive)
+  (riqi--segments-ensure-active)
+  (let* ((forward-char riqi--segments-forward-char)
+         (last (car (last riqi--segments)))
+         (end (marker-position (riqi--segment-end last))))
+    (riqi--segments-apply-properties)
+    (riqi--segments-cleanup)
+    (goto-char end)
+    (when (numberp forward-char)
+      (forward-char forward-char))
+    (run-hooks 'riqi-dispatch-hook)))
+
+(defun riqi-segments-cancel ()
+  "Restore the original body and leave segments mode."
+  (interactive)
+  (riqi--segments-ensure-active)
+  (let* ((first (car riqi--segments))
+         (last (car (last riqi--segments)))
+         (start (marker-position (riqi--segment-start first)))
+         (end (marker-position (riqi--segment-end last)))
+         (original riqi--segments-original)
+         (forward-char riqi--segments-forward-char))
+    (riqi--segments-cleanup)
+    (goto-char start)
+    (delete-region start end)
+    (insert original)
+    (when (numberp forward-char)
+      (forward-char forward-char))))
+
 (defun riqi--dispatch (begin end counter &optional forward-char)
   (let* ((source-buffer (current-buffer))
          (body (buffer-substring-no-properties begin end))
@@ -437,10 +683,24 @@ The result is a cons cell (BEFORE . AFTER), with nil values when
                 (set-marker end-marker nil)
                 (when (numberp forward-char)
                   (forward-char forward-char))
-                (run-hooks 'riqi-dispatch-hook)))))
+                (run-hooks 'riqi-dispatch-hook))))
+           (drill
+            (candidate)
+            (with-current-buffer source-buffer
+              (let* ((segments (unless (stringp candidate)
+                                 (alist-get 'segments candidate)))
+                     (start (marker-position begin-marker))
+                     (end (marker-position end-marker)))
+                (if (and start end segments (> (length segments) 1))
+                    (progn
+                      (riqi--segments-start candidate start end counter forward-char)
+                      (set-marker begin-marker nil)
+                      (set-marker end-marker nil))
+                  (finish candidate))))))
         (riqi-posframe-complete candidates #'finish
                                 :point begin
-                                :load-more #'load-more)))
+                                :load-more #'load-more
+                                :drill #'drill)))
     (when (eq this-command #'riqi-self-insert-command)
       (cl-incf riqi--counter))))
 

@@ -175,7 +175,22 @@ server sends invalid JSON."
       (unless (and (listp candidate)
                    (stringp (alist-get 'text candidate)))
         (signal 'riqi-client-protocol-error
-                (list "convert candidate is missing a text string"))))
+                (list "convert candidate is missing a text string")))
+      (let ((segments (alist-get 'segments candidate)))
+        (when segments
+          (unless (listp segments)
+            (signal 'riqi-client-protocol-error
+                    (list "convert candidate segments must be a list")))
+          (dolist (segment segments)
+            (unless (and (listp segment)
+                         (stringp (alist-get 'text segment))
+                         (stringp (alist-get 'source segment)))
+              (signal 'riqi-client-protocol-error
+                      (list "convert candidate segment is missing a text or source string")))
+            (let ((description (alist-get 'description segment)))
+              (when (and description (not (stringp description)))
+                (signal 'riqi-client-protocol-error
+                        (list "convert candidate segment description must be a string"))))))))
     (let ((next-cursor (alist-get 'next_cursor response)))
       (unless (or (null next-cursor) (stringp next-cursor))
         (signal 'riqi-client-protocol-error

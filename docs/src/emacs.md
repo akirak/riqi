@@ -59,10 +59,26 @@ Candidates are shown in a posframe anchored at the converted text. The default c
 | `a` `s` `d` `f` `g` `h` `j` `k` `l` | Select candidate 1 through 9 by access key |
 | `<down>`, `C-n` | Next candidate |
 | `<up>`, `C-p` | Previous candidate |
-| `RET`, `C-f` | Confirm the selected candidate |
+| `RET` | Confirm the selected candidate |
+| `C-f` | Enter segments mode for a multi-segment candidate; otherwise confirm |
 | `C-g` | Cancel conversion |
 
 The access keys come from `riqi-posframe-access-keys` (`asdfghjkl` by default) and correspond to the default `riqi-candidate-limit` of 9. Moving past the last loaded candidate requests the next page using the server's cursor. Candidate descriptions are displayed dimmed next to the candidate text.
+
+## Segments mode
+
+When a candidate consists of multiple segments, `C-f` enters segments mode. The candidate's text replaces the original body in the buffer, the candidate frame closes, and the current segment is highlighted. In segments mode:
+
+| Key | Action |
+| --- | --- |
+| `C-f` | Move to the next segment |
+| `C-b` | Move to the previous segment |
+| `C-n` | Reconvert the current segment to its next candidate |
+| `C-p` | Reconvert the current segment to its previous candidate |
+| `RET` | Accept the segments and leave segments mode |
+| `C-g` | Restore the original body and leave segments mode |
+
+Moving between segments clamps at the first and last segment. `C-n` and `C-p` lazily convert the current segment's source text with the buffer's session, surrounding text around that segment, and `riqi-candidate-limit`, cycling through candidates and loading further pages with the server's cursor. Each segment keeps its candidate list while segments mode is active. `riqi-dispatch-hook` runs when segments mode is accepted with `RET`.
 
 ## Sessions and contexts
 

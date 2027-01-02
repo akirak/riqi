@@ -19,11 +19,11 @@ Each candidate has:
 - `text` — the converted string.
 - `score` — the raw path cost from the tokenizer; lower is better.
 - `description` — an optional human-readable provenance note, omitted when absent.
-- `segments` — present only when the candidate's `text` consists of multiple segments. It is an array of objects in left-to-right order, each with a required `text` and an optional `description`, without a `score`. Concatenating the segment `text` values reproduces the candidate's `text`.
+- `segments` — present only when the candidate's `text` consists of multiple segments. It is an array of objects in left-to-right order, each with a required `text`, a required `source`, and an optional `description`, without a `score`. Concatenating the segment `text` values reproduces the candidate's `text`, and concatenating the segment `source` values reproduces the request `body`.
 
 Riqi generates N-best paths and keeps unique candidate strings, ordered best-first. When two paths render the same candidate `text` with different segmentations, the lowest-cost path wins and its segmentation is reported. When a page is requested, the server computes enough candidates to know whether a further page exists.
 
-A candidate segment is one rendered unit of the winning tokenizer path. A token with a dictionary surface renders as the kanji surface; a token without one renders as the original body text. Contiguous pass-through text is merged into a single segment, and zero-length units are dropped, so a candidate made only of pass-through text has one segment and omits `segments`.
+A candidate segment is one rendered unit of the winning tokenizer path. A token with a dictionary surface renders as the kanji surface and keeps the body slice it was read from as its `source`; a token without one renders as the original body text, which is also its `source`. Contiguous pass-through text is merged into a single segment, and zero-length units are dropped, so a candidate made only of pass-through text has one segment and omits `segments`.
 
 ## Pagination
 

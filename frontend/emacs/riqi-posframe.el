@@ -49,6 +49,7 @@
 (defvar riqi-posframe--selection nil)
 (defvar riqi-posframe--callback nil)
 (defvar riqi-posframe--load-more nil)
+(defvar riqi-posframe--drill nil)
 
 (defvar riqi-posframe-map
   (let ((map (make-sparse-keymap)))
@@ -57,7 +58,7 @@
     (define-key map (kbd "<up>") #'riqi-posframe-previous)
     (define-key map (kbd "C-p") #'riqi-posframe-previous)
     (define-key map (kbd "C-g") #'riqi-posframe-cancel)
-    (define-key map (kbd "C-f") #'riqi-posframe-confirm)
+    (define-key map (kbd "C-f") #'riqi-posframe-drill)
     (define-key map (kbd "RET") #'riqi-posframe-confirm)
     (dolist (i (number-sequence 0 (1- (length riqi-posframe-access-keys))))
       (let ((key (elt riqi-posframe-access-keys i)))
@@ -111,16 +112,25 @@
   (unless (stringp candidate)
     (alist-get 'description candidate)))
 
-(cl-defun riqi-posframe-complete (candidates callback &key point load-more)
+(defun riqi-posframe--candidate-segments (candidate)
+  "Return the segments of CANDIDATE, if any."
+  (unless (stringp candidate)
+    (alist-get 'segments candidate)))
+
+(cl-defun riqi-posframe-complete (candidates callback
+                                           &key point load-more drill)
   "Display CANDIDATES and call CALLBACK with the selected candidate or nil.
 
 POINT is the position near which the completion frame is shown.  When
 LOAD-MORE is non-nil, it is called to append another page of candidates when
-navigation moves past the last loaded candidate."
+navigation moves past the last loaded candidate.  When DRILL is non-nil and
+the selected candidate has multiple segments, `riqi-posframe-drill' calls it
+with the candidate instead of confirming."
   (setq riqi-posframe--candidates candidates
         riqi-posframe--callback callback
         riqi-posframe--selection 0
-        riqi-posframe--load-more load-more)
+        riqi-posframe--load-more load-more
+        riqi-posframe--drill drill)
   (posframe-show
    riqi-posframe-buffer
    :string (riqi-posframe--format-candidates)
@@ -203,6 +213,22 @@ navigation moves past the last loaded candidate."
   (funcall riqi-posframe--callback
            (and riqi-posframe--candidates
                 (elt riqi-posframe--candidates riqi-posframe--selection))))
+
+(defun riqi-posframe-drill ()
+  "Enter segments mode for the selected candidate, or confirm it.
+
+When the selected candidate has multiple segments and a drill callback was
+given, hide the frame and call the callback with the candidate.  Otherwise
+confirm the candidate as usual."
+  (interactive)
+  (let* ((candidate (and riqi-posframe--candidates
+                         (elt riqi-posframe--candidates riqi-posframe--selection)))
+         (segments (riqi-posframe--candidate-segments candidate)))
+    (if (and segments (> (length segments) 1) riqi-posframe--drill)
+        (progn
+          (posframe-hide riqi-posframe-buffer)
+          (funcall riqi-posframe--drill candidate))
+      (riqi-posframe-confirm))))
 
 (defun riqi-posframe-cancel ()
   (interactive)

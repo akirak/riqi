@@ -25,6 +25,7 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CandidateSegment {
     pub text: String,
+    pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
@@ -136,6 +137,7 @@ fn render_segments<'a>(
             if let Some(surface) = use_original {
                 segments.push(CandidateSegment {
                     text: surface.to_string(),
+                    source: original_slice(body, normalized, start, token_end),
                     description: None,
                 });
                 trailing_pass_through = false;
@@ -187,14 +189,30 @@ fn push_pass_through(
             if *trailing_pass_through {
                 if let Some(last) = segments.last_mut() {
                     last.text.push_str(slice);
+                    last.source.push_str(slice);
                     return;
                 }
             }
             segments.push(CandidateSegment {
                 text: slice.to_string(),
+                source: slice.to_string(),
                 description: None,
             });
             *trailing_pass_through = true;
         }
+    }
+}
+
+fn original_slice(
+    body: &str,
+    normalized: &NormalizedText,
+    norm_start: usize,
+    norm_end: usize,
+) -> String {
+    let (orig_start, orig_end) = normalized.original_range(body.len(), norm_start, norm_end);
+    if orig_start <= orig_end && orig_end <= body.len() {
+        body.get(orig_start..orig_end).unwrap_or("").to_string()
+    } else {
+        String::new()
     }
 }

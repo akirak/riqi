@@ -166,9 +166,17 @@ fn end_to_end_init_convert_and_errors() {
         .map(|segment| segment["text"].as_str().unwrap())
         .collect();
     assert_eq!(segment_texts, ["今日", "は", "良い", "天気"]);
-    assert!(segments.iter().all(|segment| {
-        segment.get("score").is_none() && segment.get("description").is_none()
-    }));
+    let segment_sources: Vec<&str> = segments
+        .iter()
+        .map(|segment| segment["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(segment_sources, ["きょう", "は", "いい", "てんき"]);
+    assert_eq!(segment_sources.concat(), "きょうはいいてんき");
+    assert!(
+        segments.iter().all(|segment| {
+            segment.get("score").is_none() && segment.get("description").is_none()
+        })
+    );
 
     // Unknown / non-convertible characters pass through.
     let response = client.convert(&context_id, "ABC", Some(5), None);
@@ -183,9 +191,21 @@ fn end_to_end_init_convert_and_errors() {
         .map(|segment| segment["text"].as_str().unwrap())
         .collect();
     assert_eq!(segment_texts, ["柿", "ABC"]);
-    assert!(segments.iter().all(|segment| {
-        segment.get("score").is_none() && segment.get("description").is_none()
-    }));
+    let segment_sources: Vec<&str> = segments
+        .iter()
+        .map(|segment| segment["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(segment_sources, ["かき", "ABC"]);
+    assert!(
+        segments.iter().all(|segment| {
+            segment.get("score").is_none() && segment.get("description").is_none()
+        })
+    );
+    let response = client.convert(&context_id, "カキABC", Some(1), None);
+    let candidate = &response["candidates"][0];
+    assert_eq!(candidate["text"], "柿ABC");
+    assert_eq!(candidate["segments"][0]["source"], "カキ");
+    assert_eq!(candidate["segments"][1]["source"], "ABC");
 
     // Invalid requests and domain errors keep the connection open.
     let response = client.send_value(&json!({

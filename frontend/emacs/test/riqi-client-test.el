@@ -337,5 +337,39 @@
             (riqi-client-close riqi--session)
             (setq riqi--session nil)))))))
 
+(ert-deftest riqi-client-validates-candidate-segments ()
+  (riqi-test-with-server
+      server
+      (lambda (_server request)
+        (pcase (alist-get 'type request)
+          ("init" '((context_id . "ctx-1")))
+          ("convert"
+           (pcase (alist-get 'body request)
+             ("valid" '((candidates . [((text . "柿ABC")
+                                       (score . 1)
+                                       (segments . [((text . "柿") (source . "かき"))
+                                                    ((text . "ABC") (source . "ABC"))]))])
+                        (next_cursor . :null)))
+             ("invalid" '((candidates . [((text . "柿ABC")
+                                         (score . 1)
+                                         (segments . [((text . "柿"))]))])
+                          (next_cursor . :null)))
+             (_ '((error . ((code . "invalid_request")
+                            (message . "unexpected")))))))
+          (_ '((error . ((code . "invalid_request")
+                         (message . "unexpected")))))))
+    (riqi-client-test--with-session session
+        (riqi-test-server-socket server)
+      (should (equal (riqi-client-init session :timeout 2) "ctx-1"))
+      (let ((response (riqi-client-convert session "ctx-1" "valid" :timeout 2)))
+        (let ((segments (alist-get 'segments
+                                   (car (alist-get 'candidates response)))))
+          (should (equal (mapcar (lambda (segment)
+                                   (alist-get 'source segment))
+                                 segments)
+                         '("かき" "ABC")))))
+      (should-error (riqi-client-convert session "ctx-1" "invalid" :timeout 2)
+                    :type 'riqi-client-protocol-error))))
+
 (provide 'riqi-client-test)
 ;;; riqi-client-test.el ends here

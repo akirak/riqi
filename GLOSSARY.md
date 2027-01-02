@@ -43,8 +43,12 @@ An object returned for a **body** carrying the converted text, a **score**, opti
 _Avoid_: Result, suggestion
 
 **Candidate segment**:
-A contiguous part of a **candidate**'s converted text produced by one rendered unit of the conversion path; a multi-segment **candidate** exposes them in order, each carrying a text and an optional **candidate description**, without a **score**.
+A contiguous part of a **candidate**'s converted text produced by one rendered unit of the conversion path; a multi-segment **candidate** exposes them in order, each carrying a text, a **segment source**, and an optional **candidate description**, without a **score**.
 _Avoid_: Token, word, piece
+
+**Segment source**:
+The contiguous slice of the **body** that a **candidate segment** converts; concatenating a **candidate**'s segment sources reproduces the **body**.
+_Avoid_: Reading, original text
 
 **Score**:
 The numeric conversion score of a **candidate**; raw path cost, lower is better.
