@@ -1,6 +1,6 @@
-# riqi
+# Japanese Input Method for Emacs that Works Offline
 
-Riqi is a kana-kanji conversion server that speaks NDJSON over a UNIX socket.
+Riqi (Rì Qǐ; 日企) is a Japanese input method for Emacs and a kana-kanji conversion server.
 
 ## Quick start
 
@@ -73,16 +73,8 @@ By default the socket is `$XDG_RUNTIME_DIR/riqi/riqi.sock`, the SQLite database 
 (including the IPADIC `COPYING` file). All of these, plus `package` and `workers`, are overridable
 under `services.riqi`.
 
-## License
+## Licenses
 
-Everything in this repository is licensed under the MIT License (see
-`LICENSES/MIT.txt`), except for the Emacs Lisp frontend in
-`frontend/emacs`, which is licensed under the GNU General Public License
-v3.0 or later (see `LICENSES/GPL-3.0-or-later.txt`).
-
-## Dictionary license
-
-`just download-dictionary` downloads the MeCab IPADIC archive `mecab-ipadic-2.7.0-20250920.tar.gz`
-from `https://Lindera.dev/` and extracts it to `.riqi/ipadic/`. The generated `.riqi/dictionary` is
-derived from that dictionary. Its license and copyright terms are included in `.riqi/ipadic/COPYING`
-(NAIST and ICOT terms); consult that file before redistributing the downloaded dictionary data.
+- Generally the MIT License (see `LICENSES/MIT.txt`).
+- The Emacs Lisp frontend in `frontend/emacs` is licensed under the GNU General Public License v3.0 or later (see `LICENSES/GPL-3.0-or-later.txt`).
+- A MeCab IPADIC archive is downloaded from <https://Lindera.dev/> by `just download-dictionary` and converted to a dictionary in `.riqi/dictionary` in the development environment. The license and copyright terms are derived from the original dictionary. Consult `.riqi/ipadic/COPYING` in the development environment before redistributing the downloaded dictionary data.
