@@ -138,6 +138,7 @@ fn end_to_end_init_convert_and_errors() {
     assert_eq!(candidates[1]["text"], "牡蠣");
     assert_eq!(candidates[2]["text"], "夏季");
     assert!(candidates.iter().all(|c| c.get("description").is_none()));
+    assert!(candidates.iter().all(|c| c.get("segments").is_none()));
     assert!(response["next_cursor"].is_string());
 
     // Katakana and half-width katakana normalize to the same lookup key.
@@ -155,12 +156,36 @@ fn end_to_end_init_convert_and_errors() {
         .map(|c| c["text"].as_str().unwrap())
         .collect();
     assert!(joined.iter().any(|text| *text == "今日は良い天気"));
+    let multi = candidates
+        .iter()
+        .find(|candidate| candidate["text"] == "今日は良い天気")
+        .unwrap();
+    let segments = multi["segments"].as_array().unwrap();
+    let segment_texts: Vec<&str> = segments
+        .iter()
+        .map(|segment| segment["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(segment_texts, ["今日", "は", "良い", "天気"]);
+    assert!(segments.iter().all(|segment| {
+        segment.get("score").is_none() && segment.get("description").is_none()
+    }));
 
     // Unknown / non-convertible characters pass through.
     let response = client.convert(&context_id, "ABC", Some(5), None);
     assert_eq!(response["candidates"][0]["text"], "ABC");
+    assert!(response["candidates"][0].get("segments").is_none());
     let response = client.convert(&context_id, "かきABC", Some(5), None);
-    assert_eq!(response["candidates"][0]["text"], "柿ABC");
+    let candidate = &response["candidates"][0];
+    assert_eq!(candidate["text"], "柿ABC");
+    let segments = candidate["segments"].as_array().unwrap();
+    let segment_texts: Vec<&str> = segments
+        .iter()
+        .map(|segment| segment["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(segment_texts, ["柿", "ABC"]);
+    assert!(segments.iter().all(|segment| {
+        segment.get("score").is_none() && segment.get("description").is_none()
+    }));
 
     // Invalid requests and domain errors keep the connection open.
     let response = client.send_value(&json!({

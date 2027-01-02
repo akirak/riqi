@@ -71,13 +71,18 @@ Response:
 {
   "candidates": [
     { "text": "カキ", "score": 3681 },
-    { "text": "火器", "score": 4778 }
+    { "text": "火器", "score": 4778 },
+    {
+      "text": "柿ABC",
+      "score": 4000,
+      "segments": [{ "text": "柿" }, { "text": "ABC" }]
+    }
   ],
   "next_cursor": "opaque-token"
 }
 ```
 
-Each candidate has `text` (string), `score` (integer, lower is better), and optionally `description` (string). `next_cursor` is a string when further candidates are available, or `null` on the last page. The total paginated range is capped at 1000 candidates. A cursor is bound to the request inputs (context ID, body, effective languages, and surrounding text); reusing it with different inputs or sending a malformed token returns `invalid_cursor`.
+Each candidate has `text` (string), `score` (integer, lower is better), optionally `description` (string), and optionally `segments`. `segments` is present only when the candidate's `text` consists of multiple segments. It is an array of objects in left-to-right order, each with a required `text` string and an optional `description` string; segments have no `score`. Concatenating the segment `text` values reproduces the candidate's `text`. Single-segment candidates omit `segments`. `next_cursor` is a string when further candidates are available, or `null` on the last page. The total paginated range is capped at 1000 candidates. A cursor is bound to the request inputs (context ID, body, effective languages, and surrounding text); reusing it with different inputs or sending a malformed token returns `invalid_cursor`.
 
 ## `set_description`
 

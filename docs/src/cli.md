@@ -53,7 +53,7 @@ This abridged example shows the response shape:
 }
 ```
 
-Each candidate has a `text` string, a numeric `score` (raw path cost, lower is better), and an optional `description` string. `next_cursor` is an opaque string when more candidates are available, or `null` on the last page.
+Each candidate has a `text` string, a numeric `score` (raw path cost, lower is better), an optional `description` string, and an optional `segments` array present only for multi-segment candidates. Each segment has a required `text` string and an optional `description` string, without a `score`. `next_cursor` is an opaque string when more candidates are available, or `null` on the last page.
 
 For example, this command prints only the candidate texts:
 

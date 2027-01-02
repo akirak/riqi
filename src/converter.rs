@@ -18,6 +18,19 @@ pub struct Candidate {
     pub score: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "has_at_most_one_segment")]
+    pub segments: Vec<CandidateSegment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CandidateSegment {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+fn has_at_most_one_segment(segments: &[CandidateSegment]) -> bool {
+    segments.len() <= 1
 }
 
 #[derive(Clone)]
@@ -58,12 +71,14 @@ impl KanaConverter {
             let returned = results.len();
 
             for (mut tokens, cost) in results {
-                let text = render_tokens(body, &normalized, &mut tokens);
+                let segments = render_segments(body, &normalized, &mut tokens);
+                let text: String = segments.iter().map(|s| s.text.as_str()).collect();
                 if seen.insert(text.clone()) {
                     candidates.push(Candidate {
                         text,
                         score: cost,
                         description: None,
+                        segments,
                     });
                     if candidates.len() >= need {
                         break;
@@ -86,17 +101,29 @@ pub fn normalize_for_lookup(body: &str) -> String {
     NormalizedText::new(body).text
 }
 
-fn render_tokens<'a>(body: &str, normalized: &NormalizedText, tokens: &mut [Token<'a>]) -> String {
+fn render_segments<'a>(
+    body: &str,
+    normalized: &NormalizedText,
+    tokens: &mut [Token<'a>],
+) -> Vec<CandidateSegment> {
     let norm_len = normalized.text.len();
-    let mut out = String::with_capacity(body.len());
+    let mut segments: Vec<CandidateSegment> = Vec::new();
     let mut cursor = 0usize;
+    let mut trailing_pass_through = false;
 
     for token in tokens.iter_mut() {
         let token_start = token.byte_start.min(norm_len);
         let token_end = token.byte_end.min(norm_len);
 
         if token_start > cursor {
-            push_pass_through(body, normalized, cursor, token_start, &mut out);
+            push_pass_through(
+                body,
+                normalized,
+                cursor,
+                token_start,
+                &mut segments,
+                &mut trailing_pass_through,
+            );
         }
 
         let start = token_start.max(cursor);
@@ -107,9 +134,20 @@ fn render_tokens<'a>(body: &str, normalized: &NormalizedText, tokens: &mut [Toke
                 _ => None,
             };
             if let Some(surface) = use_original {
-                out.push_str(surface);
+                segments.push(CandidateSegment {
+                    text: surface.to_string(),
+                    description: None,
+                });
+                trailing_pass_through = false;
             } else {
-                push_pass_through(body, normalized, start, token_end, &mut out);
+                push_pass_through(
+                    body,
+                    normalized,
+                    start,
+                    token_end,
+                    &mut segments,
+                    &mut trailing_pass_through,
+                );
             }
         }
 
@@ -119,10 +157,17 @@ fn render_tokens<'a>(body: &str, normalized: &NormalizedText, tokens: &mut [Toke
     }
 
     if cursor < norm_len {
-        push_pass_through(body, normalized, cursor, norm_len, &mut out);
+        push_pass_through(
+            body,
+            normalized,
+            cursor,
+            norm_len,
+            &mut segments,
+            &mut trailing_pass_through,
+        );
     }
 
-    out
+    segments
 }
 
 fn push_pass_through(
@@ -130,12 +175,26 @@ fn push_pass_through(
     normalized: &NormalizedText,
     norm_start: usize,
     norm_end: usize,
-    out: &mut String,
+    segments: &mut Vec<CandidateSegment>,
+    trailing_pass_through: &mut bool,
 ) {
     let (orig_start, orig_end) = normalized.original_range(body.len(), norm_start, norm_end);
     if orig_start <= orig_end && orig_end <= body.len() {
         if let Some(slice) = body.get(orig_start..orig_end) {
-            out.push_str(slice);
+            if slice.is_empty() {
+                return;
+            }
+            if *trailing_pass_through {
+                if let Some(last) = segments.last_mut() {
+                    last.text.push_str(slice);
+                    return;
+                }
+            }
+            segments.push(CandidateSegment {
+                text: slice.to_string(),
+                description: None,
+            });
+            *trailing_pass_through = true;
         }
     }
 }

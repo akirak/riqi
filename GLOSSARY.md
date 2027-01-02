@@ -39,15 +39,19 @@ Optional ephemeral adjacent document text, before and after the **body**, used o
 _Avoid_: Context, history
 
 **Candidate**:
-An object returned for a **body** carrying the converted text, a **score**, and optionally a **candidate description**; candidates contain no identifiers.
+An object returned for a **body** carrying the converted text, a **score**, optionally a **candidate description**, and optionally its **candidate segments** when the text spans more than one segment; candidates contain no identifiers.
 _Avoid_: Result, suggestion
+
+**Candidate segment**:
+A contiguous part of a **candidate**'s converted text produced by one rendered unit of the conversion path; a multi-segment **candidate** exposes them in order, each carrying a text and an optional **candidate description**, without a **score**.
+_Avoid_: Token, word, piece
 
 **Score**:
 The numeric conversion score of a **candidate**; raw path cost, lower is better.
 _Avoid_: Rank, confidence, probability
 
 **Candidate description**:
-An optional human-readable provenance or note attached to a **candidate**.
+An optional human-readable provenance or note attached to a **candidate** or a **candidate segment**.
 _Avoid_: Annotation, metadata
 
 **Document description**:
